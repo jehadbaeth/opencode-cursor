@@ -182,7 +182,7 @@ export class ToolMapper {
       if (key.includes('write') || key.includes('edit')) {
         const oldText = result.oldText ?? null;
         const newText = result.newText as string | undefined;
-        const path = (tool?.args?.path as string) || (tool?.args?.filePath as string) || (result.path as string);
+        const path = (tool?.args?.path as string) || (tool?.args?.filePath as string) || (tool?.args?.targetFile as string) || (result.path as string);
         if (newText !== undefined || oldText !== undefined) {
           content.push({
             type: 'diff',

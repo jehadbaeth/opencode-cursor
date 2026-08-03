@@ -28,6 +28,13 @@ const UNKNOWN_AS_SUCCESS_TOOLS = new Set([
   // Discovered via tests/experiments/ harness - see docs/cursor-agent-tools.md
   "semsearch",   // semantic code search
   "readlints",   // lint/diagnostic reader
+  // Todo/plan-tracking tools: their result content is a status snapshot, not
+  // an error/success-worded message, so classifyToolResult() often can't
+  // match a keyword pattern and falls back to "unknown". Without this,
+  // repeated legitimate todo updates in a long session can accumulate
+  // "unknown" fingerprint hits and trip the loop guard.
+  "todowrite",
+  "todoread",
 ]);
 
 // Exploratory tools that commonly iterate over many files/patterns.

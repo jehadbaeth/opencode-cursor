@@ -15,6 +15,13 @@ import { BinaryNotFoundError } from "./errors.js";
 
 const log = createLogger("binary");
 
+// resolveCursorAgentBinary() is called on every request under the CLI-pool
+// backend (one cursor-agent process per turn), so without deduping this the
+// "not found at known paths" warning repeats every request for the entire
+// session even though the checked paths never change process-to-process.
+let warnedMissingKnownPath = false;
+let warnedMissingKnownWindowsPath = false;
+
 export type BinaryDeps = {
   platform?: NodeJS.Platform;
   env?: Record<string, string | undefined>;
@@ -40,7 +47,10 @@ export function resolveCursorAgentBinary(deps: BinaryDeps = {}): string {
     if (checkExists(knownPath)) {
       return knownPath;
     }
-    log.warn("cursor-agent not found at known Windows path, falling back to PATH", { checkedPath: knownPath });
+    if (!warnedMissingKnownWindowsPath) {
+      warnedMissingKnownWindowsPath = true;
+      log.warn("cursor-agent not found at known Windows path, falling back to PATH", { checkedPath: knownPath });
+    }
     return "cursor-agent.cmd";
   }
 
@@ -54,7 +64,10 @@ export function resolveCursorAgentBinary(deps: BinaryDeps = {}): string {
     }
   }
 
-  log.warn("cursor-agent not found at known paths, falling back to PATH", { checkedPaths: knownPaths });
+  if (!warnedMissingKnownPath) {
+    warnedMissingKnownPath = true;
+    log.warn("cursor-agent not found at known paths, falling back to PATH", { checkedPaths: knownPaths });
+  }
   return "cursor-agent";
 }
 
