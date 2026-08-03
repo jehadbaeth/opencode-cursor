@@ -551,6 +551,7 @@ function createBunChildForBackend(input: {
   prompt: string;
   workspaceDirectory: string;
   resumeChatId?: string;
+  tools?: Array<any>;
 }): any {
   if (input.backend === "sdk") {
     if (!input.sdkApiKey) {
@@ -561,6 +562,7 @@ function createBunChildForBackend(input: {
       model: input.model,
       prompt: input.prompt,
       cwd: input.workspaceDirectory,
+      tools: input.tools,
     });
   }
 
@@ -596,6 +598,7 @@ function createNodeChildForBackend(input: {
   prompt: string;
   workspaceDirectory: string;
   resumeChatId?: string;
+  tools?: Array<any>;
 }): any {
   if (input.backend === "sdk") {
     if (!input.sdkApiKey) {
@@ -606,6 +609,7 @@ function createNodeChildForBackend(input: {
       model: input.model,
       prompt: input.prompt,
       cwd: input.workspaceDirectory,
+      tools: input.tools,
     });
   }
 
@@ -1338,6 +1342,7 @@ async function ensureCursorProxyServer(workspaceDirectory: string, toolRouter?: 
         prompt,
         workspaceDirectory,
         resumeChatId,
+        tools,
       });
       reqPerf.mark("child-created");
 
@@ -1981,6 +1986,7 @@ async function ensureCursorProxyServer(workspaceDirectory: string, toolRouter?: 
         prompt,
         workspaceDirectory,
         resumeChatId,
+        tools,
       });
       reqPerf.mark("child-created");
 

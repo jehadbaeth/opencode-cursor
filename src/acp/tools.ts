@@ -79,6 +79,7 @@ export class ToolMapper {
       if (key.includes('write')) return 'edit';
       if (key.includes('grep') || key.includes('glob')) return 'search';
       if (key.includes('bash') || key.includes('shell')) return 'execute';
+      if (key.toLowerCase().includes('todo') || key.toLowerCase().includes('plan')) return 'write';
     }
     return 'other';
   }
@@ -102,6 +103,13 @@ export class ToolMapper {
       }
       if ((key.includes('bash') || key.includes('shell')) && args.commands && Array.isArray(args.commands)) {
         return `\`${args.commands.join(' && ')}\``;
+      }
+      if (key.toLowerCase().includes('todo') && Array.isArray(args.todos)) {
+        const todos = args.todos as Array<{ content?: unknown; status?: unknown }>;
+        const current = todos.find((t) => t.status === 'inProgress' || t.status === 'in_progress');
+        const done = todos.filter((t) => t.status === 'completed').length;
+        if (current?.content) return `Update TODOs (${done}/${todos.length}): ${current.content}`;
+        return `Update TODOs (${done}/${todos.length} done)`;
       }
     }
     return 'other';

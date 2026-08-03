@@ -81,6 +81,34 @@ export function namespaceMcpTool(serverName, toolName) {
   return `mcp__${sanitizedServer}__${sanitizedTool}`;
 }
 
+/**
+ * Build @cursor/sdk `customTools` from OpenCode's OpenAI-style tool schemas
+ * (`{function:{name,description,parameters}}` or the bare `{name,...}` shape).
+ *
+ * These `execute` callbacks are never expected to run real logic: OpenCode
+ * always re-executes the call itself once the tool-loop intercepts the
+ * resulting native `tool_call` SDK message (see tool-loop.ts). Registering
+ * the schema here is what makes the model emit a structured tool call in the
+ * first place, instead of writing tool_call(...) syntax as plain text.
+ */
+export function buildCustomTools(tools) {
+  if (!Array.isArray(tools) || tools.length === 0) return undefined;
+
+  const customTools = {};
+  for (const tool of tools) {
+    const fn = tool?.function || tool;
+    const name = typeof fn?.name === "string" ? fn.name.trim() : "";
+    if (!name) continue;
+    customTools[name] = {
+      description: typeof fn.description === "string" ? fn.description : undefined,
+      inputSchema: fn.parameters && typeof fn.parameters === "object" ? fn.parameters : undefined,
+      execute: async () => "Execution of this tool is handled by the calling client.",
+    };
+  }
+
+  return Object.keys(customTools).length > 0 ? customTools : undefined;
+}
+
 export function sdkMessageToStreamJson(msg) {
   switch (msg?.type) {
     case "assistant": {
@@ -224,7 +252,7 @@ async function handleListModels(id) {
  * Handle a single request: execute the prompt and emit wrapped events.
  */
 async function handleRequest(apiKey, request) {
-  const { id, model, cwd, prompt } = request;
+  const { id, model, cwd, prompt, tools } = request;
 
   // Validate required fields
   if (!id || !model || !cwd || !prompt) {
@@ -244,21 +272,64 @@ async function handleRequest(apiKey, request) {
   // the Node boot + SDK import cost (~2-3s) on every request after the first.
   let agent = null;
   const timelineStart = Date.now();
+  let capturedUsage = null;
+  let todoStepCounter = 0;
   try {
     // Timing: Agent.create
     const createStart = Date.now();
+    const customTools = buildCustomTools(tools);
     agent = await Agent.create({
       apiKey,
       model: { id: model },
       mode: "agent",
-      local: { cwd, settingSources: SETTING_SOURCES },
+      local: { cwd, settingSources: SETTING_SOURCES, customTools },
     });
     const createMs = Date.now() - createStart;
     console.error(`[sdk-runner] Agent ready, sending prompt for request ${id}`);
 
     // Timing: agent.send() until first event
     const sendStart = Date.now();
-    const run = await agent.send(prompt);
+    const run = await agent.send(prompt, {
+      // `run.stream()` below only yields the coarse SDKMessage union (no
+      // usage/step data). onDelta/onStep are a separate, richer channel that
+      // carries token usage (turn-ended), step boundaries (step-started/
+      // step-completed), and the native updateTodos plan-tracking step —
+      // none of which are otherwise observable. Emit them as soon as they
+      // arrive rather than buffering, since ordering relative to run.stream()
+      // is best-effort anyway.
+      onDelta: ({ update }) => {
+        if (update.type === "turn-ended") {
+          if (update.usage) capturedUsage = update.usage;
+          return;
+        }
+        if (update.type === "step-started") {
+          emitEvent(id, {
+            type: "thinking",
+            subtype: "delta",
+            text: `[progress] step ${update.stepId} started\n`,
+          });
+          return;
+        }
+        if (update.type === "step-completed") {
+          emitEvent(id, {
+            type: "thinking",
+            subtype: "delta",
+            text: `[progress] step ${update.stepId} completed (${update.stepDurationMs}ms)\n`,
+          });
+        }
+      },
+      onStep: ({ step }) => {
+        if (step?.type !== "toolCall" || step.message?.type !== "updateTodos") return;
+        const todos = step.message.args?.todos ?? [];
+        emitEvent(id, {
+          type: "tool_call",
+          call_id: `todo_${id}_${++todoStepCounter}`,
+          tool_call: {
+            updateTodosToolCall: { args: { todos }, result: step.message.result },
+          },
+        });
+      },
+    });
 
     let sawFinished = false;
     let eventCount = 0;
@@ -276,13 +347,17 @@ async function handleRequest(apiKey, request) {
       }
       const event = sdkMessageToStreamJson(msg);
       if (!event) continue;
-      if (event.type === "result") sawFinished = true;
+      if (event.type === "result") {
+        sawFinished = true;
+        if (capturedUsage) event.usage = capturedUsage;
+      }
       emitEvent(id, event);
     }
 
     // Ensure we emit a result event
     if (!sawFinished) {
       const successEvent = { type: "result", subtype: "success" };
+      if (capturedUsage) successEvent.usage = capturedUsage;
       emitEvent(id, successEvent);
     }
 
