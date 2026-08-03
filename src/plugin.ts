@@ -1039,7 +1039,7 @@ export function extractCompletionFromStream(output: string): {
       reasoningSegment = "";
     }
 
-    if (isResult(event)) {
+    if (isResult(event) || (event.type === "tool_call" && event.usage)) {
       usage = extractOpenAiUsageFromResult(event) ?? usage;
     }
   }
@@ -1516,6 +1516,16 @@ async function ensureCursorProxyServer(workspaceDirectory: string, toolRouter?: 
               for (const chunk of streamChunks) {
                 enqueueSse(`data: ${JSON.stringify(chunk)}\n\n`);
               }
+              // Terminating here skips the normal end-of-stream usage chunk
+              // below (line ~1823), since we never reach it once
+              // streamTerminated is set. Flush whatever usage total has
+              // accumulated so far now, or every tool-calling turn under-
+              // reports usage.
+              if (usage) {
+                enqueueSse(
+                  `data: ${JSON.stringify(createChatCompletionUsageChunk(id, created, model, usage))}\n\n`,
+                );
+              }
               enqueueSse(formatSseDone());
               streamTerminated = true;
               try {
@@ -1606,6 +1616,8 @@ async function ensureCursorProxyServer(workspaceDirectory: string, toolRouter?: 
                   if (isSuccessfulResultEvent(event)) {
                     sawSuccessfulStreamOutput = true;
                   }
+                } else if (event.type === "tool_call" && event.usage) {
+                  usage = extractOpenAiUsageFromResult(event) ?? usage;
                 }
 
                 if (handleBridgeAssistantEvent(event)) {
@@ -1698,6 +1710,8 @@ async function ensureCursorProxyServer(workspaceDirectory: string, toolRouter?: 
                 if (isSuccessfulResultEvent(event)) {
                   sawSuccessfulStreamOutput = true;
                 }
+              } else if (event.type === "tool_call" && event.usage) {
+                usage = extractOpenAiUsageFromResult(event) ?? usage;
               }
               if (handleBridgeAssistantEvent(event)) {
                 if (streamTerminated) break;
@@ -2189,6 +2203,16 @@ async function ensureCursorProxyServer(workspaceDirectory: string, toolRouter?: 
           for (const chunk of streamChunks) {
             writeSse(`data: ${JSON.stringify(chunk)}\n\n`);
           }
+          // child.kill() is a no-op for the SDK backend (see sdk-child.ts) —
+          // the underlying Cursor run keeps executing after we stop reading,
+          // so we never see its terminal "result" event/usage. Flush
+          // whatever usage total has accumulated so far now, since this is
+          // the last chance to report it for this request.
+          if (usage) {
+            writeSse(
+              `data: ${JSON.stringify(createChatCompletionUsageChunk(id, created, model, usage))}\n\n`,
+            );
+          }
           writeSse(formatSseDone());
           streamTerminated = true;
           res.end();
@@ -2278,6 +2302,8 @@ async function ensureCursorProxyServer(workspaceDirectory: string, toolRouter?: 
               if (isSuccessfulResultEvent(event)) {
                 sawSuccessfulStreamOutput = true;
               }
+            } else if (event.type === "tool_call" && event.usage) {
+              usage = extractOpenAiUsageFromResult(event) ?? usage;
             }
 
             if (handleBridgeAssistantEvent(event)) {

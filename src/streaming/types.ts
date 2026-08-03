@@ -71,6 +71,7 @@ export type StreamJsonToolCallEvent = {
   session_id?: string;
   call_id?: string;
   tool_call: Record<string, StreamJsonToolCallPayload>;
+  usage?: Record<string, unknown>;
 };
 
 export type StreamJsonResultEvent = {
@@ -129,8 +130,12 @@ export const isPartialStreamDelta = (
 export const isToolCall = (event: StreamJsonEvent): event is StreamJsonToolCallEvent =>
   event.type === "tool_call";
 
+// Each tool_call event sdk-runner.mjs forwards now represents one whole
+// call (args + result together), not a separate "started" snapshot followed
+// later by a "completed" one, so every tool_call event is itself the
+// boundary consumers should flush/reset on.
 export const isToolCallStart = (event: StreamJsonEvent): event is StreamJsonToolCallEvent =>
-  isToolCall(event) && (event.subtype ?? "started") === "started";
+  isToolCall(event);
 
 export const isResult = (event: StreamJsonEvent): event is StreamJsonResultEvent =>
   event.type === "result";

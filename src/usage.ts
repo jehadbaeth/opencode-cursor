@@ -1,4 +1,4 @@
-import type { StreamJsonResultEvent } from "./streaming/types.js";
+type UsageBearingEvent = { usage?: unknown };
 
 export type CursorUsageMetrics = {
   inputTokens: number;
@@ -90,7 +90,12 @@ export function createOpenAiUsage(metrics: CursorUsageMetrics): OpenAiUsage {
   return usage;
 }
 
-export function extractOpenAiUsageFromResult(event: StreamJsonResultEvent): OpenAiUsage | undefined {
+// Result events are the canonical place usage lives, but sdk-runner.mjs also
+// stamps the running total onto tool_call events, since plugin.ts often
+// terminates the stream right after the first tool_call and never reaches
+// the result event for that request. Accept anything carrying `usage` so
+// callers can check every event, not just result ones.
+export function extractOpenAiUsageFromResult(event: UsageBearingEvent): OpenAiUsage | undefined {
   const metrics = normalizeCursorUsage(event.usage);
   return metrics ? createOpenAiUsage(metrics) : undefined;
 }

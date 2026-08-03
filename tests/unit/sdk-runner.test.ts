@@ -84,4 +84,26 @@ describe("sdk-runner MCP remapping", () => {
       },
     });
   });
+
+  it("reports a cancelled run as an error result instead of dropping it", () => {
+    const event = sdkMessageToStreamJson({ type: "status", status: "CANCELLED" });
+
+    expect(event).toEqual({
+      type: "result",
+      subtype: "error",
+      is_error: true,
+      error: { message: "Cursor run was cancelled" },
+    });
+  });
+
+  it("reports an expired run as an error result instead of dropping it", () => {
+    const event = sdkMessageToStreamJson({ type: "status", status: "EXPIRED" });
+
+    expect(event).toEqual({
+      type: "result",
+      subtype: "error",
+      is_error: true,
+      error: { message: "Cursor run expired" },
+    });
+  });
 });

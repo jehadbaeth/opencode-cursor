@@ -193,6 +193,23 @@ export function sdkMessageToStreamJson(msg) {
           is_error: true,
           error: { message: msg.message ?? "SDK error" },
         };
+      // CANCELLED and EXPIRED are terminal too — without this they fall
+      // through to the post-loop "no result seen" fallback, which reports a
+      // synthetic success and hides the abort/timeout from OpenCode entirely.
+      if (status === "CANCELLED")
+        return {
+          type: "result",
+          subtype: "error",
+          is_error: true,
+          error: { message: "Cursor run was cancelled" },
+        };
+      if (status === "EXPIRED")
+        return {
+          type: "result",
+          subtype: "error",
+          is_error: true,
+          error: { message: "Cursor run expired" },
+        };
       return null;
     }
     case "system":
@@ -334,6 +351,11 @@ async function handleRequest(apiKey, request) {
           emitEvent(id, {
             type: "thinking",
             subtype: "delta",
+            // isPartialStreamDelta() (src/streaming/types.ts) only appends
+            // instead of replacing when timestamp_ms is present — without it
+            // these synthetic markers get treated as full snapshots and wipe
+            // out real reasoning text accumulated since the last tool call.
+            timestamp_ms: Date.now(),
             text: `[progress] step ${update.stepId} started\n`,
           });
           return;
@@ -342,6 +364,7 @@ async function handleRequest(apiKey, request) {
           emitEvent(id, {
             type: "thinking",
             subtype: "delta",
+            timestamp_ms: Date.now(),
             text: `[progress] step ${update.stepId} completed (${update.stepDurationMs}ms)\n`,
           });
         }
@@ -351,6 +374,12 @@ async function handleRequest(apiKey, request) {
         const todos = step.message.args?.todos ?? [];
         emitEvent(id, {
           type: "tool_call",
+          // Each todo update is delivered as a single, already-final snapshot
+          // (Cursor's own plan tracking runs this to completion before the
+          // step fires), so mark it "completed" — otherwise ToolMapper
+          // (src/acp/tools.ts) treats the missing subtype as "started" and
+          // the ACP UI shows every plan/todo update stuck at in_progress.
+          subtype: "completed",
           call_id: `todo_${id}_${++todoStepCounter}`,
           tool_call: {
             updateTodosToolCall: { args: { todos }, result: step.message.result },
@@ -378,6 +407,14 @@ async function handleRequest(apiKey, request) {
       if (event.type === "result") {
         sawFinished = true;
         if (capturedUsage) event.usage = capturedUsage;
+      } else if (event.type === "tool_call" && capturedUsage) {
+        // plugin.ts often terminates the stream right after the first real
+        // tool_call it forwards to OpenCode (see emitToolCallAndTerminate),
+        // never reaching this request's "result" event. Stamp the running
+        // usage total onto every tool_call too so whichever event the caller
+        // last sees before tearing down still carries the latest numbers,
+        // instead of relying on turn-ended/result ordering we can't verify.
+        event.usage = capturedUsage;
       }
       emitEvent(id, event);
     }
