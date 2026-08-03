@@ -135,6 +135,22 @@ export function sdkMessageToStreamJson(msg) {
         timestamp_ms: msg.thinking_duration_ms,
       };
     case "tool_call": {
+      // The SDK reports each tool call multiple times as it executes: one or
+      // more "running" snapshots (whose args/result can be partial and/or
+      // flagged via `truncated`), then a final "completed" (or "error")
+      // message with the real payload. tool-loop.ts intercepts the first
+      // tool_call event that has non-empty args regardless of how complete
+      // it is, so forwarding a "running" snapshot let it treat a partial
+      // write's `content` as final and write it to disk truncated. Only
+      // forward once the SDK itself says the call is done.
+      if (msg.status && msg.status !== "completed" && msg.status !== "error") {
+        return null;
+      }
+      if (msg.truncated?.args || msg.truncated?.result) {
+        console.error(
+          `[sdk-runner] tool_call ${msg.call_id} (${msg.name}) reported truncated=${JSON.stringify(msg.truncated)} at status=${msg.status}`,
+        );
+      }
       let name = msg.name;
       let args = msg.args;
       // The Cursor SDK emits MCP tool calls as a generic tool named "mcp"
@@ -157,6 +173,7 @@ export function sdkMessageToStreamJson(msg) {
       }
       return {
         type: "tool_call",
+        subtype: msg.status === "error" ? "failed" : "completed",
         call_id: msg.call_id,
         tool_call: {
           [name]: {

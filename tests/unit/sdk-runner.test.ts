@@ -16,11 +16,70 @@ describe("sdk-runner MCP remapping", () => {
 
     expect(event).toEqual({
       type: "tool_call",
+      subtype: "completed",
       call_id: "call-1",
       tool_call: {
         mcp__hybrid_memory__memory_search: {
           args: { query: "release notes" },
           result: undefined,
+        },
+      },
+    });
+  });
+
+  it("drops running tool_call snapshots so partial args are never forwarded as final", () => {
+    const event = sdkMessageToStreamJson({
+      type: "tool_call",
+      call_id: "call-2",
+      name: "write",
+      status: "running",
+      truncated: { args: true },
+      args: { path: "/tmp/foo.txt", content: "partial conten" },
+    });
+
+    expect(event).toBeNull();
+  });
+
+  it("forwards completed tool_call messages with a completed subtype", () => {
+    const event = sdkMessageToStreamJson({
+      type: "tool_call",
+      call_id: "call-3",
+      name: "write",
+      status: "completed",
+      args: { path: "/tmp/foo.txt", content: "full content" },
+    });
+
+    expect(event).toEqual({
+      type: "tool_call",
+      subtype: "completed",
+      call_id: "call-3",
+      tool_call: {
+        write: {
+          args: { path: "/tmp/foo.txt", content: "full content" },
+          result: undefined,
+        },
+      },
+    });
+  });
+
+  it("forwards error tool_call messages with a failed subtype", () => {
+    const event = sdkMessageToStreamJson({
+      type: "tool_call",
+      call_id: "call-4",
+      name: "write",
+      status: "error",
+      args: { path: "/tmp/foo.txt" },
+      result: { error: "disk full" },
+    });
+
+    expect(event).toEqual({
+      type: "tool_call",
+      subtype: "failed",
+      call_id: "call-4",
+      tool_call: {
+        write: {
+          args: { path: "/tmp/foo.txt" },
+          result: { error: "disk full" },
         },
       },
     });
