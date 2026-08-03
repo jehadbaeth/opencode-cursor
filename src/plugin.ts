@@ -1504,9 +1504,13 @@ async function ensureCursorProxyServer(workspaceDirectory: string, toolRouter?: 
               ? new BridgeJsonStreamDetector(allowedToolNames, toolSchemaMap.get("write"))
               : null;
             const emitToolCallAndTerminate = (toolCall: OpenAiToolCall) => {
+              // Metadata only (tool name/id/token counts) — never log args or
+              // results here, they can carry full file contents.
               log.debug("Intercepted OpenCode tool call (stream)", {
                 name: toolCall.function.name,
                 callId: toolCall.id,
+                usageAvailableAtIntercept: Boolean(usage),
+                usage,
               });
               const streamChunks = boundaryContext.run(
                 "createStreamToolCallChunks",
@@ -1615,6 +1619,12 @@ async function ensureCursorProxyServer(workspaceDirectory: string, toolRouter?: 
                   usage = extractOpenAiUsageFromResult(event) ?? usage;
                   if (isSuccessfulResultEvent(event)) {
                     sawSuccessfulStreamOutput = true;
+                  } else if (event.is_error) {
+                    log.warn("Cursor run ended with a non-success result", {
+                      requestId: id,
+                      subtype: event.subtype,
+                      message: event.error?.message,
+                    });
                   }
                 } else if (event.type === "tool_call" && event.usage) {
                   usage = extractOpenAiUsageFromResult(event) ?? usage;
@@ -1709,6 +1719,12 @@ async function ensureCursorProxyServer(workspaceDirectory: string, toolRouter?: 
                 usage = extractOpenAiUsageFromResult(event) ?? usage;
                 if (isSuccessfulResultEvent(event)) {
                   sawSuccessfulStreamOutput = true;
+                } else if (event.is_error) {
+                  log.warn("Cursor run ended with a non-success result", {
+                    requestId: id,
+                    subtype: event.subtype,
+                    message: event.error?.message,
+                  });
                 }
               } else if (event.type === "tool_call" && event.usage) {
                 usage = extractOpenAiUsageFromResult(event) ?? usage;
@@ -1837,7 +1853,10 @@ async function ensureCursorProxyServer(workspaceDirectory: string, toolRouter?: 
             if (usage) {
               const usageChunk = createChatCompletionUsageChunk(id, created, model, usage);
               enqueueSse(`data: ${JSON.stringify(usageChunk)}\n\n`);
+            } else {
+              log.warn("Stream completed without ever capturing usage", { requestId: id });
             }
+            log.debug("Stream completed (bun)", { requestId: id, usage });
             enqueueSse(formatSseDone());
           } finally {
             perf.mark("request:done");
@@ -2191,9 +2210,13 @@ async function ensureCursorProxyServer(workspaceDirectory: string, toolRouter?: 
           if (streamTerminated || res.writableEnded) {
             return;
           }
+          // Metadata only (tool name/id/token counts) — never log args or
+          // results here, they can carry full file contents.
           log.debug("Intercepted OpenCode tool call (stream)", {
             name: toolCall.function.name,
             callId: toolCall.id,
+            usageAvailableAtIntercept: Boolean(usage),
+            usage,
           });
           const streamChunks = boundaryContext.run(
             "createStreamToolCallChunks",
@@ -2301,6 +2324,12 @@ async function ensureCursorProxyServer(workspaceDirectory: string, toolRouter?: 
               usage = extractOpenAiUsageFromResult(event) ?? usage;
               if (isSuccessfulResultEvent(event)) {
                 sawSuccessfulStreamOutput = true;
+              } else if (event.is_error) {
+                log.warn("Cursor run ended with a non-success result", {
+                  requestId: id,
+                  subtype: event.subtype,
+                  message: event.error?.message,
+                });
               }
             } else if (event.type === "tool_call" && event.usage) {
               usage = extractOpenAiUsageFromResult(event) ?? usage;
@@ -2449,7 +2478,10 @@ async function ensureCursorProxyServer(workspaceDirectory: string, toolRouter?: 
               if (usage) {
                 const usageChunk = createChatCompletionUsageChunk(id, created, model, usage);
                 writeSse(`data: ${JSON.stringify(usageChunk)}\n\n`);
+              } else {
+                log.warn("Stream completed without ever capturing usage", { requestId: id });
               }
+              log.debug("Stream completed (node)", { requestId: id, usage });
               writeSse(formatSseDone());
               streamTerminated = true;
               res.end();

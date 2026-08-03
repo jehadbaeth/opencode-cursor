@@ -171,6 +171,11 @@ export function sdkMessageToStreamJson(msg) {
           );
         }
       }
+      // Metadata only — never log `args`/`result` here, they can carry full
+      // file contents or other tool payloads.
+      console.error(
+        `[sdk-runner] tool_call ${msg.call_id} (${name}) forwarded as ${msg.status === "error" ? "failed" : "completed"}`,
+      );
       return {
         type: "tool_call",
         subtype: msg.status === "error" ? "failed" : "completed",
@@ -185,6 +190,7 @@ export function sdkMessageToStreamJson(msg) {
     }
     case "status": {
       const status = msg.status;
+      console.error(`[sdk-runner] status=${status}`);
       if (status === "FINISHED") return { type: "result", subtype: "success" };
       if (status === "ERROR")
         return {
@@ -344,6 +350,12 @@ async function handleRequest(apiKey, request) {
               cacheReadTokens: (capturedUsage?.cacheReadTokens ?? 0) + update.usage.cacheReadTokens,
               cacheWriteTokens: (capturedUsage?.cacheWriteTokens ?? 0) + update.usage.cacheWriteTokens,
             };
+            // Numbers only — one line per model turn (a handful per
+            // request), useful for comparing the running total here against
+            // whatever OpenCode ends up displaying.
+            console.error(
+              `[sdk-runner] Request ${id} usage after turn: in=${capturedUsage.inputTokens} out=${capturedUsage.outputTokens} cacheRead=${capturedUsage.cacheReadTokens} cacheWrite=${capturedUsage.cacheWriteTokens}`,
+            );
           }
           return;
         }
@@ -385,6 +397,12 @@ async function handleRequest(apiKey, request) {
             updateTodosToolCall: { args: { todos }, result: step.message.result },
           },
         });
+        // Counts only — never log todo content, it's agent/user-authored
+        // free text and can grow arbitrarily over a session.
+        const done = todos.filter((t) => t.status === "completed").length;
+        console.error(
+          `[sdk-runner] Request ${id} todo update #${todoStepCounter}: ${done}/${todos.length} done`,
+        );
       },
     });
 
