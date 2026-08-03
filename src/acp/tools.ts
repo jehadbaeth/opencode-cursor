@@ -76,7 +76,7 @@ export class ToolMapper {
     const keys = Object.keys(toolCall);
     for (const key of keys) {
       if (key.includes('read')) return 'read';
-      if (key.includes('write')) return 'edit';
+      if (key.includes('write') || key.includes('edit')) return 'edit';
       if (key.includes('grep') || key.includes('glob')) return 'search';
       if (key.includes('bash') || key.includes('shell')) return 'execute';
       if (key.toLowerCase().includes('todo') || key.toLowerCase().includes('plan')) return 'write';
@@ -89,12 +89,14 @@ export class ToolMapper {
     for (const key of keys) {
       const tool = toolCall[key] as { args?: Record<string, unknown> } | undefined;
       const args = tool?.args || {};
+      const filePath = args.path ?? args.filePath ?? args.targetFile;
 
-      if (key.includes('read') && args.path) return `Read ${args.path}`;
-      if (key.includes('write') && args.path) return `Write ${args.path}`;
+      if (key.includes('edit') && filePath) return `Edit ${filePath}`;
+      if (key.includes('read') && filePath) return `Read ${filePath}`;
+      if (key.includes('write') && filePath) return `Write ${filePath}`;
       if (key.includes('grep')) {
         const pattern = args.pattern || 'pattern';
-        const path = args.path;
+        const path = filePath ?? args.directory;
         return path ? `Search ${path} for ${pattern}` : `Search for ${pattern}`;
       }
       if (key.includes('glob') && args.pattern) return `Glob ${args.pattern}`;
@@ -120,13 +122,14 @@ export class ToolMapper {
     for (const key of keys) {
       const tool = toolCall[key] as { args?: Record<string, unknown> } | undefined;
       const args = tool?.args || {};
+      const filePath = args.path ?? args.filePath ?? args.targetFile;
 
-      if (args.path) {
-        if (typeof args.path === 'string') {
-          return [{ path: args.path, line: args.line as number | undefined }];
+      if (filePath) {
+        if (typeof filePath === 'string') {
+          return [{ path: filePath, line: args.line as number | undefined }];
         }
-        if (Array.isArray(args.path)) {
-          return args.path.map((p: string | { path: string; line?: number }) =>
+        if (Array.isArray(filePath)) {
+          return filePath.map((p: string | { path: string; line?: number }) =>
             typeof p === 'string' ? { path: p } : { path: p.path, line: p.line }
           );
         }
@@ -176,10 +179,10 @@ export class ToolMapper {
       const content: ToolUpdate['content'] = [];
 
       // Handle write operations with diff generation
-      if (key.includes('write')) {
+      if (key.includes('write') || key.includes('edit')) {
         const oldText = result.oldText ?? null;
         const newText = result.newText as string | undefined;
-        const path = (tool?.args?.path as string) || (result.path as string);
+        const path = (tool?.args?.path as string) || (tool?.args?.filePath as string) || (result.path as string);
         if (newText !== undefined || oldText !== undefined) {
           content.push({
             type: 'diff',

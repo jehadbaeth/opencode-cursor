@@ -272,6 +272,10 @@ async function handleRequest(apiKey, request) {
   // the Node boot + SDK import cost (~2-3s) on every request after the first.
   let agent = null;
   const timelineStart = Date.now();
+  // agent.send() can involve several model turns when the model makes tool
+  // calls (each tool round-trip ends its own turn before the next begins),
+  // so turn-ended usage must accumulate across turns rather than being
+  // overwritten by the last one, or reported totals undercount the request.
   let capturedUsage = null;
   let todoStepCounter = 0;
   try {
@@ -299,7 +303,14 @@ async function handleRequest(apiKey, request) {
       // is best-effort anyway.
       onDelta: ({ update }) => {
         if (update.type === "turn-ended") {
-          if (update.usage) capturedUsage = update.usage;
+          if (update.usage) {
+            capturedUsage = {
+              inputTokens: (capturedUsage?.inputTokens ?? 0) + update.usage.inputTokens,
+              outputTokens: (capturedUsage?.outputTokens ?? 0) + update.usage.outputTokens,
+              cacheReadTokens: (capturedUsage?.cacheReadTokens ?? 0) + update.usage.cacheReadTokens,
+              cacheWriteTokens: (capturedUsage?.cacheWriteTokens ?? 0) + update.usage.cacheWriteTokens,
+            };
+          }
           return;
         }
         if (update.type === "step-started") {
