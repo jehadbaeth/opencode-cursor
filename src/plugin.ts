@@ -1955,6 +1955,10 @@ async function ensureCursorProxyServer(workspaceDirectory: string, toolRouter?: 
       const messages: Array<any> = Array.isArray(bodyData?.messages) ? bodyData.messages : [];
       const stream = bodyData?.stream === true;
       const tools = Array.isArray(bodyData?.tools) ? bodyData.tools : [];
+      log.debug("raw request body (node)", {
+        toolCount: tools.length,
+        toolNames: tools.map((t: any) => t?.function?.name ?? t?.name ?? "unknown"),
+      });
       const allowedToolNames = extractAllowedToolNames(tools);
       const bridgeJsonEnabled = isBridgeJsonEnabled();
       const toolSchemaMap = buildToolSchemaMap(tools);
