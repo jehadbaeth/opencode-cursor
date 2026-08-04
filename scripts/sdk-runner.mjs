@@ -216,6 +216,10 @@ export function sdkMessageToStreamJson(msg) {
           is_error: true,
           error: { message: "Cursor run expired" },
         };
+      // Any other status value is unrecognized by this mapping — log it so a
+      // future SDK-added status doesn't silently vanish the way CANCELLED/
+      // EXPIRED used to before they were handled above.
+      console.error(`[sdk-runner] Unrecognized status value, dropping: ${status}`);
       return null;
     }
     case "system":
@@ -224,6 +228,9 @@ export function sdkMessageToStreamJson(msg) {
         subtype: msg.subtype,
       };
     default:
+      // Metadata only (type name, not the message body, which may carry tool
+      // args/results or other request content).
+      console.error(`[sdk-runner] Unrecognized SDK message type, dropping: ${msg?.type}`);
       return null;
   }
 }

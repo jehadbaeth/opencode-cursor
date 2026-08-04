@@ -4,6 +4,8 @@ import type { ExecutionResult } from "./core/types.js";
 
 const log = createLogger("tools:router");
 
+const MAX_TOOL_RESULT_CHARS = 8000;
+
 export interface ToolCallEvent {
   type: "tool_call";
   call_id?: string;
@@ -102,9 +104,18 @@ export class ToolRouter {
     };
 
     // OpenAI tool result convention: include output in a message? We'll place in a synthetic "content" string.
-    const content = result.status === "success" ? result.output ?? "" : (result.error || "unknown error");
+    let content = result.status === "success" ? result.output ?? "" : (result.error || "unknown error");
 
-    delta.tool_calls[0].function.arguments = JSON.stringify({ result: content }).slice(0, 8000); // guard size
+    // Truncate the raw content (not the JSON-encoded string) so the output
+    // stays valid JSON, and say so explicitly: a model shown a silently cut
+    // result has no way to tell it apart from a genuinely complete one, and
+    // will treat it as the whole answer (e.g. rewrite a file believing it
+    // read the entire thing) unless the truncation itself is stated in text.
+    if (content.length > MAX_TOOL_RESULT_CHARS) {
+      content = `${content.slice(0, MAX_TOOL_RESULT_CHARS)}\n\n[Truncated: output exceeded ${MAX_TOOL_RESULT_CHARS} characters and was cut here.]`;
+    }
+
+    delta.tool_calls[0].function.arguments = JSON.stringify({ result: content });
 
     return {
       id: meta.id,
