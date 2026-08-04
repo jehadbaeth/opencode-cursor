@@ -25,6 +25,16 @@ interface CursorEvent {
 }
 
 export class ToolMapper {
+  // Some producers (the CLI-pool path forwarding cursor-agent's own
+  // stream-json output) send a real "started" event before "completed" for
+  // the same call_id, while others (the @cursor/sdk runner) only ever send
+  // a completed/error snapshot. Tracking which ids this instance already
+  // announced as pending/in_progress avoids re-sending that pair — and
+  // regressing the client from in_progress back to pending — when a
+  // completed event arrives for an id we've already seen. ToolMapper is
+  // constructed fresh per request, so this set is naturally stream-scoped.
+  private announcedToolCallIds = new Set<string>();
+
   async mapCursorEventToAcp(event: CursorEvent, sessionId: string): Promise<ToolUpdate[]> {
     if (event.type !== 'tool_call') {
       return [];
@@ -33,23 +43,55 @@ export class ToolMapper {
     const updates: ToolUpdate[] = [];
     const toolCallId = event.call_id || event.tool_call_id || 'unknown';
     const subtype = event.subtype || 'started';
+    const alreadyAnnounced = this.announcedToolCallIds.has(toolCallId);
 
-    // Completed/failed events return 1 update with results
+    // Completed/failed events may arrive as a single already-final snapshot
+    // with no preceding started event (the SDK runner only forwards
+    // completed/error tool_call messages, never the intermediate running
+    // ones, to avoid racing partial writes onto disk). The ACP client tracks
+    // tool calls by toolCallId and needs to see a call "created"
+    // (pending/in_progress) before it will accept a later update for that
+    // same id — otherwise a completed-only event for an id it has never seen
+    // is a no-op update to nothing. So synthesize the pending/in_progress
+    // pair first (unless this id was already announced by an earlier event),
+    // then the completed/failed update, all keyed to the same toolCallId.
     if (subtype === 'completed' || subtype === 'failed') {
       const result = this.extractResult(event.tool_call || {});
       const locations = result.locations?.length ? result.locations : this.extractLocations(event.tool_call || {});
+      const title = this.buildToolTitle(event.tool_call || {});
+      const kind = this.inferToolType(event.tool_call || {});
+
+      if (!alreadyAnnounced) {
+        updates.push({
+          sessionId,
+          toolCallId,
+          title,
+          kind,
+          status: 'pending',
+          locations,
+          startTime: Date.now()
+        });
+
+        updates.push({
+          sessionId,
+          toolCallId,
+          status: 'in_progress'
+        });
+      }
 
       updates.push({
         sessionId,
         toolCallId,
-        title: this.buildToolTitle(event.tool_call || {}),
-        kind: this.inferToolType(event.tool_call || {}),
+        title,
+        kind,
         status: result.error ? 'failed' : 'completed',
         content: result.content,
         locations,
         rawOutput: result.rawOutput,
         endTime: Date.now()
       });
+
+      this.announcedToolCallIds.add(toolCallId);
     } else {
       // Started events return 2 updates: pending and in_progress
       updates.push({
@@ -67,6 +109,8 @@ export class ToolMapper {
         toolCallId,
         status: 'in_progress'
       });
+
+      this.announcedToolCallIds.add(toolCallId);
     }
 
     return updates;

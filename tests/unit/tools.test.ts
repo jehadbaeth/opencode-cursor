@@ -52,10 +52,53 @@ describe("ToolMapper", () => {
 
       const updates = await mapper.mapCursorEventToAcp(event, "session-1");
 
-      expect(updates).toHaveLength(1);
-      expect(updates[0].toolCallId).toBe("call-123");
-      expect(updates[0].status).toBe("completed");
-      expect(updates[0].rawOutput).toContain("file content");
+      // Completed/failed events now synthesize a pending/in_progress pair
+      // before the completed update, so the ACP client sees the call
+      // "created" before it sees it finished (see comment in tools.ts).
+      expect(updates).toHaveLength(3);
+      expect(updates[0].status).toBe("pending");
+      expect(updates[1].status).toBe("in_progress");
+      expect(updates[2].toolCallId).toBe("call-123");
+      expect(updates[2].status).toBe("completed");
+      expect(updates[2].rawOutput).toContain("file content");
+    });
+
+    it("should not re-announce pending/in_progress for a completed event whose id already had a started event", async () => {
+      const startedEvent = {
+        type: "tool_call",
+        call_id: "call-123",
+        subtype: "started" as const,
+        tool_call: {
+          readToolCall: {
+            args: { path: "/path/to/file.ts" }
+          }
+        }
+      };
+      const startedUpdates = await mapper.mapCursorEventToAcp(startedEvent, "session-1");
+      expect(startedUpdates).toHaveLength(2);
+      expect(startedUpdates[0].status).toBe("pending");
+      expect(startedUpdates[1].status).toBe("in_progress");
+
+      const completedEvent = {
+        type: "tool_call",
+        call_id: "call-123",
+        subtype: "completed" as const,
+        tool_call: {
+          readToolCall: {
+            args: { path: "/path/to/file.ts" },
+            result: { content: "file content" }
+          }
+        }
+      };
+      const completedUpdates = await mapper.mapCursorEventToAcp(completedEvent, "session-1");
+
+      // The id was already announced by the started event above, so this
+      // must not resend pending/in_progress — that would regress the
+      // client's view of a call it already saw move to in_progress.
+      expect(completedUpdates).toHaveLength(1);
+      expect(completedUpdates[0].toolCallId).toBe("call-123");
+      expect(completedUpdates[0].status).toBe("completed");
+      expect(completedUpdates[0].rawOutput).toContain("file content");
     });
 
     it("should handle unknown event types gracefully", async () => {
@@ -175,13 +218,13 @@ describe("ToolMapper", () => {
       };
 
       const updates = await mapper.mapCursorEventToAcp(event, "session-1");
-      
-      expect(updates[0].content).toBeDefined();
-      expect(updates[0].content).toHaveLength(1);
-      expect(updates[0].content?.[0].type).toBe("diff");
-      expect((updates[0].content?.[0] as any).path).toBe("/src/file.ts");
-      expect((updates[0].content?.[0] as any).oldText).toBe("old content");
-      expect((updates[0].content?.[0] as any).newText).toBe("new content");
+
+      expect(updates[2].content).toBeDefined();
+      expect(updates[2].content).toHaveLength(1);
+      expect(updates[2].content?.[0].type).toBe("diff");
+      expect((updates[2].content?.[0] as any).path).toBe("/src/file.ts");
+      expect((updates[2].content?.[0] as any).oldText).toBe("old content");
+      expect((updates[2].content?.[0] as any).newText).toBe("new content");
     });
 
     it("should handle write without previous content", async () => {
@@ -198,10 +241,10 @@ describe("ToolMapper", () => {
       };
 
       const updates = await mapper.mapCursorEventToAcp(event, "session-1");
-      
-      expect(updates[0].content?.[0].type).toBe("diff");
-      expect((updates[0].content?.[0] as any).oldText).toBeNull();
-      expect((updates[0].content?.[0] as any).newText).toBe("brand new content");
+
+      expect(updates[2].content?.[0].type).toBe("diff");
+      expect((updates[2].content?.[0] as any).oldText).toBeNull();
+      expect((updates[2].content?.[0] as any).newText).toBe("brand new content");
     });
   });
 
@@ -420,10 +463,10 @@ describe("ToolMapper", () => {
       };
 
       const updates = await mapper.mapCursorEventToAcp(event, "session-1");
-      
-      expect(updates[0].content).toBeDefined();
-      expect(updates[0].content?.[0].type).toBe("content");
-      const text = (updates[0].content?.[0] as any).content.text;
+
+      expect(updates[2].content).toBeDefined();
+      expect(updates[2].content?.[0].type).toBe("content");
+      const text = (updates[2].content?.[0] as any).content.text;
       expect(text).toContain("Exit code: 0");
       expect(text).toContain("file1.txt");
     });
@@ -442,8 +485,8 @@ describe("ToolMapper", () => {
       };
 
       const updates = await mapper.mapCursorEventToAcp(event, "session-1");
-      
-      const text = (updates[0].content?.[0] as any).content.text;
+
+      const text = (updates[2].content?.[0] as any).content.text;
       expect(text).toContain("(no output)");
     });
   });
@@ -468,7 +511,7 @@ describe("ToolMapper", () => {
       };
 
       const updates = await mapper.mapCursorEventToAcp(event, "session-1");
-      expect(updates[0].locations).toEqual([
+      expect(updates[2].locations).toEqual([
         { path: "/src/a.ts", line: 10 },
         { path: "/src/b.ts", line: 20 }
       ]);
@@ -488,7 +531,7 @@ describe("ToolMapper", () => {
       };
 
       const updates = await mapper.mapCursorEventToAcp(event, "session-1");
-      expect(updates[0].locations).toEqual([
+      expect(updates[2].locations).toEqual([
         { path: "/src/c.ts" },
         { path: "/src/d.ts" }
       ]);
@@ -508,7 +551,7 @@ describe("ToolMapper", () => {
       };
 
       const updates = await mapper.mapCursorEventToAcp(event, "session-1");
-      expect(updates[0].locations).toEqual([{ path: "/result.txt", line: 5 }]);
+      expect(updates[2].locations).toEqual([{ path: "/result.txt", line: 5 }]);
     });
   });
 
@@ -527,7 +570,7 @@ describe("ToolMapper", () => {
       };
 
       const updates = await mapper.mapCursorEventToAcp(event, "session-1");
-      expect(updates[0].status).toBe("failed");
+      expect(updates[2].status).toBe("failed");
     });
 
     it("should handle missing tool_call gracefully", async () => {
@@ -589,10 +632,10 @@ describe("ToolMapper", () => {
       const updates = await mapper.mapCursorEventToAcp(event, "session-1");
       
       const afterTime = Date.now();
-      
-      expect(updates[0].endTime).toBeDefined();
-      expect(updates[0].endTime).toBeGreaterThanOrEqual(beforeTime);
-      expect(updates[0].endTime).toBeLessThanOrEqual(afterTime);
+
+      expect(updates[2].endTime).toBeDefined();
+      expect(updates[2].endTime).toBeGreaterThanOrEqual(beforeTime);
+      expect(updates[2].endTime).toBeLessThanOrEqual(afterTime);
     });
   });
 });
